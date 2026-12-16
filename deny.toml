@@ -4,4 +4,7 @@ all-features = true
 [advisories]
 ignore = [
     "RUSTSEC-2025-0141", # bincode is discontinued: https://rustsec.org/advisories/RUSTSEC-2025-0141
+    "RUSTSEC-2024-0449", # unsafe-libyaml unmaintained, no fix; via serde_yaml
+    "RUSTSEC-2026-0542", # humantime unmaintained, no fix; via humantime-serde
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.x AVX-512 backend is nightly-only; we build on stable, fix is 5.x
 ]
