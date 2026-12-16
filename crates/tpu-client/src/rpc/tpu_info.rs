@@ -17,7 +17,6 @@ use {
     std::{
         collections::HashMap,
         net::SocketAddr,
-        panic,
         str::FromStr,
         sync::{Arc, RwLock},
     },
@@ -212,6 +211,8 @@ async fn cluster_info_refresh_loop(
                     tracing::trace!("No changes in cluster nodes detected.");
                 }
             }
+            // A failed fetch keeps the contact info we hold and retries at the next
+            // tick: the host process aborts on panic.
             Err(e) => {
                 consecutive_fetch_errors += 1;
 
@@ -220,10 +221,12 @@ async fn cluster_info_refresh_loop(
                         "Transient error fetching cluster nodes, will retry: {:?}",
                         e
                     );
-                    continue;
                 } else {
-                    tracing::error!("Failed to fetch cluster nodes: {:?}", e);
-                    panic::panic_any(e)
+                    tracing::error!(
+                        "Failed to fetch cluster nodes {consecutive_fetch_errors} times in a row, \
+                         keeping the last contact info: {:?}",
+                        e
+                    );
                 }
             }
         }
@@ -307,6 +310,40 @@ impl LeaderTpuInfoService for RpcClusterTpuQuicInfoService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failing_rpc_keeps_the_contact_info() {
+        use {
+            crate::rpc::solana_rpc_utils::testkit::{MockRpcSender, return_fatal_error},
+            solana_client::{rpc_client::RpcClientConfig, rpc_request::RpcRequest},
+        };
+        let leader = Pubkey::new_unique();
+        let info = RpcTpuQuicContactInfo {
+            tpu_quic: Some("127.0.0.1:5000".parse().unwrap()),
+            tpu_forwards_quic: None,
+        };
+        let shared = Arc::new(RwLock::new(HashMap::from([(leader, info)])));
+        let mock = MockRpcSender::default();
+        mock.set_method_return(RpcRequest::GetClusterNodes, return_fatal_error());
+        let rpc = Arc::new(RpcClient::new_sender(mock, RpcClientConfig::default()));
+        let config = RpcClusterTpuQuicInfoServiceConfig {
+            refresh_interval: std::time::Duration::from_millis(1),
+            max_retry_attempts: 2,
+        };
+        let task = tokio::spawn(cluster_info_refresh_loop(
+            rpc,
+            Arc::clone(&shared),
+            config,
+            CancellationToken::new(),
+        ));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!task.is_finished(), "the loop must survive failed fetches");
+        assert_eq!(
+            shared.read().unwrap().get(&leader).and_then(|i| i.tpu_quic),
+            Some("127.0.0.1:5000".parse().unwrap())
+        );
+        task.abort();
+    }
 
     #[test]
     pub fn test_diff() {
