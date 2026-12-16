@@ -2,7 +2,7 @@
 /// THIS FILE AS BEEN IMPORTED FROM JET
 /// TODO: CREATE A COMMON LIB
 use {
-    crate::{core::ValidatorStakeInfoService, rpc::solana_rpc_utils::SolanaRpcErrorKindExt},
+    crate::core::ValidatorStakeInfoService,
     futures::{StreamExt, stream},
     serde::Deserialize,
     solana_client::{nonblocking::rpc_client::RpcClient, rpc_response::RpcVoteAccountStatus},
@@ -69,15 +69,13 @@ impl RefreshStakeInfoMapTask {
         self.last_refresh = Instant::now();
         let t = Instant::now();
 
+        // A failed fetch keeps the map we hold and retries at the next refresh: the
+        // host process aborts on panic.
         let current_epoch = match self.rpc.get_epoch_info().await {
             Ok(epoch_info) => epoch_info.epoch,
             Err(err) => {
-                if err.is_transient() {
-                    tracing::error!("Failed to get epoch info: {:?}", err);
-                    return;
-                } else {
-                    panic!("Failed to get epoch info: {err:?}");
-                }
+                tracing::error!("Failed to get epoch info: {:?}", err);
+                return;
             }
         };
 
@@ -85,8 +83,6 @@ impl RefreshStakeInfoMapTask {
             tracing::debug!("Epoch unchanged, skipping stake info refresh");
             return;
         }
-
-        self.current_epoch = current_epoch;
 
         let resp = self.rpc.get_vote_accounts().await;
         match resp {
@@ -99,13 +95,12 @@ impl RefreshStakeInfoMapTask {
                 shared.total_stake = total_stake;
             }
             Err(err) => {
-                if err.is_transient() {
-                    tracing::error!("Failed to get vote accounts: {err:?}");
-                } else {
-                    panic!("Failed to get vote accounts: {err:?}");
-                }
+                // The epoch stays unseen, so the next refresh fetches again.
+                tracing::error!("Failed to get vote accounts: {err:?}");
+                return;
             }
         }
+        self.current_epoch = current_epoch;
         let e = t.elapsed();
         tracing::info!("Refreshed stake info map in {:?}", e);
         self.last_refresh = Instant::now();
@@ -538,7 +533,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    pub async fn it_should_panic_on_non_transient_error() {
+    pub async fn it_should_keep_the_map_and_retry_on_non_transient_error() {
         let node_kp1 = Keypair::new();
         let node_kp2 = Keypair::new();
         let info1 = mock_rpc_vote_account_info(node_kp1.pubkey(), 100);
@@ -560,29 +555,39 @@ pub mod tests {
         ));
         let (cnc_tx, cnc_rx) = mpsc::channel(10);
         let config = RpcValidatorStakeInfoServiceConfig {
-            refresh_interval: std::time::Duration::from_secs(1),
+            refresh_interval: std::time::Duration::from_millis(20),
         };
 
         let (stake_info_map, handle) =
             stake::build_validator_stake_info_service_inner(mock, config, Some(cnc_rx)).await;
+        assert_eq!(stake_info_map.get_total_stake(), 1100);
 
-        let actual = stake_info_map.get_total_stake();
-        assert_eq!(actual, 1100);
-
-        // Update existing node stake
         mock_rpc_sender.incr_epoch();
-
         mock_rpc_sender.set_method_return(RpcRequest::GetVoteAccounts, return_fatal_error());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !handle.is_finished(),
+            "the refresh task must survive the error"
+        );
+        assert_eq!(stake_info_map.get_total_stake(), 1100);
 
-        let (cb_tx, cb_rx) = oneshot::channel();
+        // The failed refresh must not consume the new epoch: the next timed one fetches again.
+        let info3 = mock_rpc_vote_account_info(node_kp1.pubkey(), 5000);
+        mock_rpc_sender.set_method_return(
+            RpcRequest::GetVoteAccounts,
+            return_sucess(RpcVoteAccountStatus {
+                current: vec![info3],
+                delinquent: vec![],
+            }),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(stake_info_map.get_total_stake(), 5000);
+
         cnc_tx
-            .send(CacheStakeInfoMapCommand::ManualRefresh { callback: cb_tx })
+            .send(CacheStakeInfoMapCommand::Stop)
             .await
             .expect("send failed");
-
-        // If callback return an error it means it panic
-        cb_rx.await.expect_err("callback");
         drop(stake_info_map);
-        handle.await.expect_err("handle");
+        handle.await.expect("task failed");
     }
 }

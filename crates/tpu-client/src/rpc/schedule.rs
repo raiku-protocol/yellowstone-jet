@@ -125,6 +125,29 @@ impl ScheduleExt for RpcClient {
     }
 }
 
+/// The schedule a fetch returned, or `None` after logging why there is none.
+fn usable(
+    fetched: Result<Option<CompactSortedSchedule>, client_error::ClientError>,
+    which: &str,
+) -> Option<CompactSortedSchedule> {
+    match fetched {
+        Ok(Some(schedule)) => Some(schedule),
+        Ok(None) => {
+            tracing::warn!(
+                "AutoLeaderSchedule: no {which} schedule yet, retrying at the next check"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                "AutoLeaderSchedule: fetching the {which} schedule failed, retrying at the next check"
+            );
+            None
+        }
+    }
+}
+
 #[derive(Debug)]
 struct InnerManagedLeaderSchedule {
     double_buffer: [CompactSortedSchedule; 2],
@@ -279,11 +302,19 @@ async fn auto_leader_schedule_loop(
             }
         }
 
-        let epoch = rpc_client
-            .get_epoch_info()
-            .await
-            .expect("rpc_client.get_epoch_info")
-            .epoch;
+        // A failed RPC call keeps the schedules we hold and is retried at the
+        // next check: one slow response must not take the schedule down (it
+        // used to panic here, and the host process aborts on panic).
+        let epoch = match rpc_client.get_epoch_info().await {
+            Ok(info) => info.epoch,
+            Err(error) => {
+                tracing::warn!(
+                    ?error,
+                    "AutoLeaderSchedule: get_epoch_info failed, retrying at the next check"
+                );
+                continue;
+            }
+        };
 
         if epoch == current_epoch {
             tracing::debug!("AutoLeaderSchedule: still in epoch {}", current_epoch);
@@ -293,9 +324,10 @@ async fn auto_leader_schedule_loop(
             let next_epoch_first_slot = (current_epoch + 1) * DEFAULT_SLOTS_PER_EPOCH;
             let next_schedule = rpc_client
                 .get_unnested_leader_schedule(Some(next_epoch_first_slot))
-                .await
-                .expect("rpc_client.get_unnested_leader_schedule next")
-                .expect("None next schedule");
+                .await;
+            let Some(next_schedule) = usable(next_schedule, "next") else {
+                continue;
+            };
             {
                 let mut schedules = shared.as_ref().write().expect("write");
                 schedules.double_buffer[1] = next_schedule;
@@ -308,9 +340,8 @@ async fn auto_leader_schedule_loop(
                 current_epoch,
                 epoch
             );
-            current_epoch = epoch;
-            let first_slot_current_epoch = current_epoch * DEFAULT_SLOTS_PER_EPOCH;
-            let next_epoch_first_slot = (current_epoch + 1) * DEFAULT_SLOTS_PER_EPOCH;
+            let first_slot_current_epoch = epoch * DEFAULT_SLOTS_PER_EPOCH;
+            let next_epoch_first_slot = (epoch + 1) * DEFAULT_SLOTS_PER_EPOCH;
 
             let current_schedule_fut =
                 rpc_client.get_unnested_leader_schedule(Some(first_slot_current_epoch));
@@ -320,12 +351,15 @@ async fn auto_leader_schedule_loop(
 
             let (current_schedule, next_schedule) =
                 join(current_schedule_fut, next_schedule_fut).await;
-            let current_schedule = current_schedule
-                .expect("rpc_client.get_unnested_leader_schedule current")
-                .expect("None current schedule");
-            let next_schedule = next_schedule
-                .expect("rpc_client.get_unnested_leader_schedule next")
-                .expect("None next schedule");
+            // `current_epoch` moves only once both schedules are in, so a
+            // failed fetch takes this branch again at the next check.
+            let (Some(current_schedule), Some(next_schedule)) = (
+                usable(current_schedule, "current"),
+                usable(next_schedule, "next"),
+            ) else {
+                continue;
+            };
+            current_epoch = epoch;
 
             {
                 let mut schedules = shared.as_ref().write().expect("write");
@@ -418,6 +452,28 @@ mod tests {
         std::collections::BTreeMap,
         tokio_util::sync::CancellationToken,
     };
+
+    #[tokio::test]
+    async fn a_failing_rpc_keeps_the_schedule() {
+        let leader = Pubkey::new_unique();
+        let schedule = super::ManagedLeaderSchedule::new_for_test(0, vec![leader; 8]);
+        let shared = std::sync::Arc::clone(&schedule.inner);
+        // The mock answers every request with `null`, which fails to decode.
+        let rpc = std::sync::Arc::new(super::RpcClient::new_mock("fails".to_string()));
+        let config = super::ManagedLeaderScheduleConfig {
+            check_interval: std::time::Duration::from_millis(1),
+        };
+        let task = tokio::spawn(super::auto_leader_schedule_loop(
+            config,
+            shared,
+            rpc,
+            CancellationToken::new(),
+        ));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!task.is_finished(), "the loop must survive failed fetches");
+        assert_eq!(schedule.get_leader(0).unwrap(), Some(leader));
+        task.abort();
+    }
 
     #[test]
     fn drop_of_non_last_clone_does_not_cancel_shutdown() {

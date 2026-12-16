@@ -13,4 +13,6 @@ ignore = [
     "RUSTSEC-2026-0391", # zstd `with_context` stream reuse: no dependency calls `with_context`
     "RUSTSEC-2026-0398", # zstd-safe `Seekable::decompress`: the `seekable` feature is not enabled
     "RUSTSEC-2026-0403", # zstd-safe legacy frame `write::Decoder`: no dependency uses `write::Decoder`
+    "RUSTSEC-2026-0542", # humantime unmaintained, no fix; via humantime-serde
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.x AVX-512 backend is nightly-only; we build on stable, fix is 5.x
 ]
