@@ -432,3 +432,85 @@ impl PrometheusConfig {
         Duration::from_secs(10)
     }
 }
+<<<<<<< HEAD
+=======
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Isolates `ConfigJet::deserialize_http_txn_trace_drain` behind a minimal wrapper instead
+    /// of exercising it through a full `ConfigJet`, which would need every other required field
+    /// filled in just to reach this one.
+    #[derive(Debug, Deserialize)]
+    struct Wrapper {
+        #[serde(
+            default,
+            deserialize_with = "ConfigJet::deserialize_http_txn_trace_drain"
+        )]
+        http_txn_trace_drain: Option<HttpTxnTraceDrainConfig>,
+    }
+
+    #[test]
+    fn http_txn_trace_drain_parses_a_valid_url() {
+        let wrapper: Wrapper = serde_yaml::from_str(
+            r#"
+http_txn_trace_drain:
+  url: http://localhost:8123
+  credentials: null
+"#,
+        )
+        .expect("deserialization should succeed");
+
+        let drain = wrapper
+            .http_txn_trace_drain
+            .expect("a valid url should deserialize to Some");
+        assert_eq!(drain.ndjson.url.as_str(), "http://localhost:8123/");
+    }
+
+    #[test]
+    fn http_txn_trace_drain_becomes_none_on_an_unparseable_url() {
+        let wrapper: Wrapper = serde_yaml::from_str(
+            r#"
+http_txn_trace_drain:
+  url: "not a url"
+  credentials: null
+"#,
+        )
+        .expect("an unparseable url must not fail deserialization of the whole config");
+
+        assert!(
+            wrapper.http_txn_trace_drain.is_none(),
+            "an unparseable url should downgrade the field to None instead of erroring"
+        );
+    }
+
+    #[test]
+    fn http_txn_trace_drain_defaults_to_none_when_absent() {
+        let wrapper: Wrapper = serde_yaml::from_str("{}").expect("deserialization should succeed");
+        assert!(wrapper.http_txn_trace_drain.is_none());
+    }
+
+    #[test]
+    fn http_txn_trace_drain_becomes_none_on_a_malformed_field_other_than_url() {
+        // `max_ndjson_len` is a `usize`; a string here is a type error unrelated to `url`, and
+        // must still degrade to `None` rather than fail the whole config -- this is what
+        // distinguishes the current (deserialize-anything-leniently) behavior from an earlier
+        // version of this function that only special-cased `url` specifically.
+        let wrapper: Wrapper = serde_yaml::from_str(
+            r#"
+http_txn_trace_drain:
+  url: http://localhost:8123
+  credentials: null
+  max_ndjson_len: "not a number"
+"#,
+        )
+        .expect("a malformed sub-field must not fail deserialization of the whole config");
+
+        assert!(
+            wrapper.http_txn_trace_drain.is_none(),
+            "a malformed field anywhere in http_txn_trace_drain should downgrade it to None"
+        );
+    }
+}
+>>>>>>> upstream/release
