@@ -13,6 +13,11 @@ pub mod cluster_tpu_info;
 pub mod config;
 pub mod crypto_provider;
 pub mod grpc_geyser;
+<<<<<<< HEAD
+=======
+pub mod grpc_lewis;
+pub mod http_ndjson_drain;
+>>>>>>> upstream/release
 pub mod http_tx_handler;
 pub mod identity;
 pub mod metrics;
