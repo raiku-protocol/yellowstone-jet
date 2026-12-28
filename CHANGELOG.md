@@ -10,18 +10,8 @@ The minor version will be incremented upon a breaking change and the patch versi
 
 ## [Unreleased]
 
-## [19.0.0]
-
-Ships `yellowstone-jet-tpu-client` 0.9.0.
-
 ### Breaking
 
-<<<<<<< HEAD
-- Dropped custom Solana RPC patches. Jet now uses upstream Solana crates directly.
-- Removed `proxy_sanitize_check` and `skip_sanitize` since `sanitizeTransaction` was only available through the patches.
-- Removed `proxy_preflight_check`. Transactions with `skip_preflight: false` are now rejected with an error.
-- `TransactionHandler` no longer needs an RPC client.
-- Proto field `TransactionConfig.skip_sanitize` (field 2) is now reserved.
 - Removed Triton-only integrations from the `jet` app: Lewis event reporting (`lewis_events`, `lewis-dummy-server`) and the HTTP transaction-trace drain (`http_txn_trace_drain`, `txn-trace-generator`). Configs that still set either key now fail to load.
 - Removed the `jet-txn-landing-elt` app (ClickHouse sink and purge runner) with its ClickHouse schemas and docker-compose setup, and rpcpool's GoReleaser release config.
 - tpu-client: `SendErrorKind` has a new variant, `UnknownLeader`, so an exhaustive `match` on it needs an arm.
@@ -33,23 +23,20 @@ Ships `yellowstone-jet-tpu-client` 0.9.0.
 - tpu-client: a send whose slot has no leader in the schedule fails with `SendErrorKind::UnknownLeader` instead of panicking. The schedule holds two epochs, so this happens when the slot tracker runs ahead of it, around an epoch boundary.
 - tpu-client: a failed leader-schedule fetch at startup is an error from `spawn_managed_leader_schedule` and `create_yellowstone_tpu_sender*`, not a panic, including an RPC node that returns no schedule.
 - tpu-client: upcoming-leader prediction runs on its own timer. It used to run only when a transaction or a connection event woke the driver, so a sender with no traffic re-predicted only when an idle worker shut down, about every 10s, and never pre-connected to some upcoming leaders.
-=======
+
+## [19.0.0]
+
+Ships `yellowstone-jet-tpu-client` 0.9.0.
+
+### Breaking
+
 - `tpu_port` now defaults to `normal` instead of `forwards`. Agave 4.3 with Alpenglow drops forwards-port packets that reach a leader before its block starts. Set `tpu_port: forwards` to keep the old behavior [#187](https://github.com/rpcpool/yellowstone-jet/pull/187).
-
-### Features
-
-- New `http_txn_trace_drain.reconnect_attempts` setting (default `3`). See the fix below [#197](https://github.com/rpcpool/yellowstone-jet/pull/197).
-
-### Fixes
-
-- The HTTP txn trace drain no longer stops at the first transport error (no HTTP response). It drops the failed payload and tries to reconnect up to `reconnect_attempts` times, after 100ms, 1s, then 10s for each later attempt. Each attempt POSTs an empty body, and any HTTP response ends the reconnection. No payload is ever resent. While it reconnects, the drain drops new traces and logs how many it dropped, failed payload included. Payloads already queued are sent once the endpoint answers. After the last failed attempt the drain stops with the error, as before. Set `reconnect_attempts: 0` to stop at the first transport error [#197](https://github.com/rpcpool/yellowstone-jet/pull/197).
 
 ### Misc
 
 - Rust toolchain 1.99.1.
 - Jet and `yellowstone-jet-tpu-client` build their TLS crypto provider from `aws-lc-rs` instead of `ring`. `rustls` 0.23.49 deprecates the `ring` provider. Key exchange stays limited to X25519.
 - Upgraded dependencies: `tikv-jemallocator` 0.7 to 0.8, and `cargo update` for the rest. The Agave client crates stay at 4.3.2: from 4.4 on they use `solana-account` 5, which `yellowstone-shield-store` 0.11.0 does not compile with.
->>>>>>> upstream/release
 
 ## [18.1.1]
 
