@@ -35,7 +35,7 @@ Ships `yellowstone-jet-tpu-client` 0.9.0.
 ### Misc
 
 - Rust toolchain 1.99.1.
-- Jet and `yellowstone-jet-tpu-client` build their TLS crypto provider from `aws-lc-rs` instead of `ring`. `rustls` 0.23.49 deprecates the `ring` provider. Key exchange stays limited to X25519.
+- `yellowstone-jet-tpu-client` builds the TLS crypto provider for its QUIC connections to validators from `aws-lc-rs` instead of `ring`, which `rustls` 0.23.49 deprecates. Key exchange on those connections stays limited to X25519. Jet's other TLS connections, such as gRPC, already used `aws-lc-rs` and are not limited to X25519.
 - Upgraded dependencies: `tikv-jemallocator` 0.7 to 0.8, and `cargo update` for the rest. The Agave client crates stay at 4.3.2: from 4.4 on they use `solana-account` 5, which `yellowstone-shield-store` 0.11.0 does not compile with.
 
 ## [18.1.1]
