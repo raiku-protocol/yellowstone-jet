@@ -108,7 +108,7 @@ Ships `yellowstone-jet-tpu-client` 0.8.0.
 
 - Dropped custom Solana RPC patches. Jet now uses upstream Solana crates directly.
 - Removed `proxy_sanitize_check` and `skip_sanitize` since `sanitizeTransaction` was only available through the patches.
-- Removed `proxy_preflight_check`. Transactions with `skip_preflight: false` are now rejected with an error.
+- Removed `proxy_preflight_check`. Transactions with `skip_preflight: false` are now rejected with an error by default. Setting `listen_solana_like.fail_on_preflight: false` accepts them, but still runs no preflight simulation.
 - `TransactionHandler` no longer needs an RPC client.
 - Proto field `TransactionConfig.skip_sanitize` (field 2) is now reserved.
 - Removed the `simd-0296` cargo feature from both `yellowstone-jet` and
