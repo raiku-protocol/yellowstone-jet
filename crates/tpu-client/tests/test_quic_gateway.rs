@@ -1823,14 +1823,10 @@ async fn it_should_not_reuse_an_idle_connection_the_peer_closed() {
 
 fn build_agave_like_server_endpoint(kp: &Keypair, addr: SocketAddr) -> quinn::Endpoint {
     let (cert, priv_key) = solana_tls_utils::new_dummy_x509_certificate(kp);
-    let mut crypto = rustls::ServerConfig::builder_with_provider(Arc::new(
-        yellowstone_jet_tpu_client::core::crypto_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("server config build")
-    .with_client_cert_verifier(solana_tls_utils::SkipClientVerification::new())
-    .with_single_cert(vec![cert], priv_key)
-    .expect("quinn server config");
+    // agave's own TLS builder, so the handshake runs against the crypto provider agave uses
+    let mut crypto = solana_tls_utils::tls_server_config_builder()
+        .with_single_cert(vec![cert], priv_key)
+        .expect("quinn server config");
     crypto.alpn_protocols = vec![yellowstone_jet_tpu_client::core::ALPN_TPU_PROTOCOL_ID.to_vec()];
     let quic_server_config =
         quinn::crypto::rustls::QuicServerConfig::try_from(crypto).expect("quic server config");
